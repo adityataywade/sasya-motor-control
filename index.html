@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SASYA | Robot Control</title>
 
-  <!-- MQTT.js browser library -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 
   <style>
@@ -113,10 +112,19 @@
     .info-box h3 {
       margin-top: 9px;
       font-size: 17px;
+      overflow-wrap: anywhere;
     }
 
     .status {
       color: #fbbf24;
+    }
+
+    .online-text {
+      color: #4ade80;
+    }
+
+    .offline-text {
+      color: #f87171;
     }
 
     .controls {
@@ -143,6 +151,7 @@
     button:disabled {
       opacity: 0.35;
       cursor: not-allowed;
+      transform: none;
     }
 
     .start {
@@ -159,7 +168,7 @@
       background: #0b1120;
       border-radius: 10px;
       padding: 15px;
-      height: 170px;
+      height: 190px;
       overflow-y: auto;
       font-size: 13px;
       color: #a7f3d0;
@@ -171,6 +180,13 @@
       text-align: center;
       font-size: 12px;
       margin-top: 25px;
+    }
+
+    .notice {
+      margin-top: 17px;
+      color: #94a3b8;
+      font-size: 12px;
+      line-height: 1.6;
     }
 
     @media(max-width: 500px) {
@@ -208,6 +224,7 @@
   </section>
 
   <section class="card">
+
     <h2>Device Information</h2>
 
     <div class="device-info">
@@ -219,7 +236,7 @@
 
       <div class="info-box">
         <span>Cloud Connection</span>
-        <h3 class="status" id="mqttStatus">Connecting</h3>
+        <h3 class="status" id="mqttStatus">Connecting...</h3>
       </div>
 
       <div class="info-box">
@@ -228,11 +245,19 @@
       </div>
 
       <div class="info-box">
+        <span>Robot Availability</span>
+        <h3 class="status" id="robotAvailability">
+          UNKNOWN
+        </h3>
+      </div>
+
+      <div class="info-box">
         <span>Robot State</span>
         <h3 id="robotStatus">Unknown</h3>
       </div>
 
     </div>
+
   </section>
 
   <section class="card">
@@ -251,8 +276,8 @@
 
     </div>
 
-    <p style="color:#94a3b8;font-size:12px;margin-top:18px;">
-      Commands are transmitted through EMQX Cloud.
+    <p class="notice" id="controlMessage">
+      Waiting for robot availability...
     </p>
 
   </section>
@@ -285,15 +310,29 @@ const BROKER =
 
 const MQTT_USERNAME = "sasya_device";
 
-// Enter your MQTT password locally.
-// Do not publish this file with permanent credentials.
+// Enter your NEW MQTT password locally.
+// Never publish permanent credentials in a public repository.
 const MQTT_PASSWORD = "Pass@12345";
 
-const COMMAND_TOPIC = "sasya/SCR-001/command";
-const STATUS_TOPIC = "sasya/SCR-001/status";
+const COMMAND_TOPIC =
+  "sasya/SCR-001/command";
+
+const STATUS_TOPIC =
+  "sasya/SCR-001/status";
+
+const AVAILABILITY_TOPIC =
+  "sasya/SCR-001/availability";
 
 // =====================================
-// 2. HTML ELEMENTS
+// 2. DEVICE STATE
+// =====================================
+
+let robotOnline = false;
+let availabilityReceived = false;
+let cloudConnected = false;
+
+// =====================================
+// 3. HTML ELEMENTS
 // =====================================
 
 const connectionDot =
@@ -311,6 +350,12 @@ const lastCommand =
 const robotStatus =
   document.getElementById("robotStatus");
 
+const robotAvailability =
+  document.getElementById("robotAvailability");
+
+const controlMessage =
+  document.getElementById("controlMessage");
+
 const startBtn =
   document.getElementById("startBtn");
 
@@ -321,7 +366,7 @@ const logs =
   document.getElementById("logs");
 
 // =====================================
-// 3. LOG FUNCTION
+// 4. ACTIVITY LOGS
 // =====================================
 
 function addLog(message) {
@@ -333,10 +378,85 @@ function addLog(message) {
   entry.textContent = `[${time}] ${message}`;
 
   logs.prepend(entry);
+
+  // Keep the latest 60 log entries.
+  while (logs.children.length > 60) {
+    logs.removeChild(logs.lastChild);
+  }
 }
 
 // =====================================
-// 4. MQTT CONNECTION
+// 5. UPDATE BUTTONS AND UI
+// =====================================
+
+function updateDashboard() {
+
+  const canControl = cloudConnected && robotOnline;
+
+  startBtn.disabled = !canControl;
+  stopBtn.disabled = !canControl;
+
+  if (!cloudConnected) {
+
+    connectionDot.classList.remove("online");
+    connectionText.textContent = "Cloud Disconnected";
+
+    mqttStatus.textContent = "Disconnected";
+    mqttStatus.className = "status offline-text";
+
+    controlMessage.textContent =
+      "Cloud disconnected. Commands are disabled.";
+
+  } else {
+
+    connectionDot.classList.add("online");
+    connectionText.textContent = "Cloud Connected";
+
+    mqttStatus.textContent = "Connected";
+    mqttStatus.className = "status online-text";
+
+    if (!availabilityReceived) {
+
+      controlMessage.textContent =
+        "Waiting for robot availability. Commands disabled.";
+
+    } else if (!robotOnline) {
+
+      controlMessage.textContent =
+        "Robot is OFFLINE. Power on the robot to enable controls.";
+
+    } else {
+
+      controlMessage.textContent =
+        "Robot is ONLINE. Motor controls are enabled.";
+
+    }
+  }
+
+  if (!robotOnline) {
+
+    robotAvailability.textContent =
+      availabilityReceived ? "OFFLINE" : "UNKNOWN";
+
+    robotAvailability.className =
+      "status offline-text";
+
+  } else {
+
+    robotAvailability.textContent = "ONLINE";
+    robotAvailability.className =
+      "status online-text";
+  }
+}
+
+// =====================================
+// 6. INITIAL SAFE STATE
+// =====================================
+
+updateDashboard();
+
+// =====================================
+// 7. MQTT CONNECTION
 // =====================================
 
 const clientId =
@@ -363,107 +483,182 @@ const client = mqtt.connect(BROKER, {
 });
 
 // =====================================
-// 5. CONNECTION SUCCESS
+// 8. MQTT CONNECTED
 // =====================================
 
 client.on("connect", function () {
 
-  connectionDot.classList.add("online");
+  cloudConnected = true;
 
-  connectionText.textContent = "Cloud Connected";
+  // Do not enable buttons just because cloud is connected.
+  robotOnline = false;
+  availabilityReceived = false;
 
-  mqttStatus.textContent = "Connected";
+  updateDashboard();
 
-  startBtn.disabled = false;
-  stopBtn.disabled = false;
+  addLog("Connected to EMQX Cloud.");
 
-  addLog("Connected to EMQX Cloud!");
+  // Subscribe to both robot topics.
+ client.subscribe(STATUS_TOPIC, { qos: 1 }, function(error) {
+  if (error) {
+    addLog("Status subscription failed: " + error.message);
+  } else {
+    addLog("Subscribed to status topic.");
+  }
+});
 
-  client.subscribe(STATUS_TOPIC, { qos: 1 }, function(error) {
-
-    if (error) {
-      addLog("Status subscription failed: " + error.message);
-    } else {
-      addLog("Subscribed to robot status topic.");
-    }
-
-  });
+client.subscribe(AVAILABILITY_TOPIC, { qos: 1 }, function(error) {
+  if (error) {
+    addLog("Availability subscription failed: " + error.message);
+  } else {
+    addLog("Subscribed to availability topic.");
+  }
+});
 
 });
 
 // =====================================
-// 6. MQTT DISCONNECTION
+// 9. MQTT DISCONNECTED
 // =====================================
 
 client.on("offline", function () {
 
-  connectionDot.classList.remove("online");
+  cloudConnected = false;
+  robotOnline = false;
+  availabilityReceived = false;
 
-  connectionText.textContent = "Offline";
+  updateDashboard();
 
-  mqttStatus.textContent = "Disconnected";
+  addLog("MQTT connection offline. Commands disabled.");
 
-  startBtn.disabled = true;
-  stopBtn.disabled = true;
+});
 
-  addLog("MQTT connection offline.");
+client.on("close", function () {
+
+  cloudConnected = false;
+  robotOnline = false;
+  availabilityReceived = false;
+
+  updateDashboard();
 
 });
 
 client.on("reconnect", function () {
+
   addLog("Reconnecting to EMQX...");
+
 });
 
 client.on("error", function(error) {
+
   addLog("MQTT error: " + error.message);
+
 });
 
 // =====================================
-// 7. RECEIVE ROBOT STATUS
+// 10. RECEIVE ROBOT MESSAGES
 // =====================================
 
 client.on("message", function(topic, message) {
+  console.log("MQTT MESSAGE:", topic, message.toString());
+addLog("Message received: " + topic + " = " + message.toString());
 
-  const value = message.toString();
+  const value = message.toString().trim().toUpperCase();
+
+  // ----- ROBOT AVAILABILITY -----
+
+  if (topic === AVAILABILITY_TOPIC) {
+
+    availabilityReceived = true;
+
+    if (value === "ONLINE") {
+
+      robotOnline = true;
+
+      addLog("Robot is ONLINE. Controls enabled.");
+
+    } else if (value === "OFFLINE") {
+
+      robotOnline = false;
+
+      addLog("Robot is OFFLINE. Controls disabled.");
+
+    } else {
+
+      robotOnline = false;
+
+      addLog("Unknown availability received: " + value);
+
+    }
+
+    updateDashboard();
+
+    return;
+  }
+
+  // ----- ROBOT OPERATING STATUS -----
 
   if (topic === STATUS_TOPIC) {
 
     robotStatus.textContent = value;
 
-    addLog("Robot status received: " + value);
+    addLog("Robot operating state: " + value);
 
   }
 
 });
 
 // =====================================
-// 8. PUBLISH COMMAND
+// 11. SEND COMMAND
 // =====================================
 
 function sendCommand(command) {
 
-  if (!client.connected) {
-    addLog("Cannot send command: MQTT disconnected.");
+  // Check cloud connection.
+  if (!client.connected || !cloudConnected) {
+
+    addLog("Cloud unavailable. Command not sent.");
+
     return;
   }
+
+  // Check actual robot availability.
+  if (!robotOnline || !availabilityReceived) {
+
+    addLog("Robot OFFLINE or unknown. Command not sent.");
+
+    return;
+  }
+
+  // Prevent accidental duplicate clicks while publishing.
+  startBtn.disabled = true;
+  stopBtn.disabled = true;
 
   client.publish(
     COMMAND_TOPIC,
     command,
-    { qos: 1, retain: false },
+    {
+      qos: 1,
+      retain: false
+    },
     function(error) {
 
       if (error) {
 
-        addLog("Command publishing failed: " + error.message);
+        addLog(
+          "Command publishing failed: " + error.message
+        );
 
       } else {
 
         lastCommand.textContent = command;
 
-        addLog("Command published: " + command);
+        addLog("Command sent to EMQX: " + command);
 
       }
+
+      // Re-evaluate button availability.
+      updateDashboard();
 
     }
   );
@@ -471,7 +666,7 @@ function sendCommand(command) {
 }
 
 // =====================================
-// 9. BUTTON EVENTS
+// 12. BUTTON EVENTS
 // =====================================
 
 startBtn.addEventListener("click", function() {
@@ -487,7 +682,7 @@ stopBtn.addEventListener("click", function() {
 });
 
 // =====================================
-// 10. PAGE CLOSE
+// 13. PAGE CLOSE
 // =====================================
 
 window.addEventListener("beforeunload", function() {
