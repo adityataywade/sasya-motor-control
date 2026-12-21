@@ -1,0 +1,502 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SASYA | Robot Control</title>
+
+  <!-- MQTT.js browser library -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      font-family: Arial, sans-serif;
+    }
+
+    body {
+      background: #0b1120;
+      color: #e5e7eb;
+      min-height: 100vh;
+      padding: 30px 16px;
+    }
+
+    .container {
+      max-width: 850px;
+      margin: auto;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 15px;
+      margin-bottom: 35px;
+    }
+
+    .brand {
+      font-size: 25px;
+      font-weight: bold;
+      color: #4ade80;
+    }
+
+    .connection {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      background: #172033;
+      padding: 11px 16px;
+      border-radius: 25px;
+      font-size: 13px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      background: #ef4444;
+      border-radius: 50%;
+    }
+
+    .dot.online {
+      background: #22c55e;
+      box-shadow: 0 0 10px #22c55e;
+    }
+
+    .heading {
+      margin-bottom: 25px;
+    }
+
+    .heading h1 {
+      font-size: 30px;
+      margin-bottom: 9px;
+    }
+
+    .heading p {
+      color: #94a3b8;
+      font-size: 14px;
+    }
+
+    .card {
+      background: #151e30;
+      border: 1px solid #263349;
+      border-radius: 16px;
+      padding: 25px;
+      margin-bottom: 20px;
+    }
+
+    .card h2 {
+      font-size: 18px;
+      margin-bottom: 20px;
+    }
+
+    .device-info {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 15px;
+    }
+
+    .info-box {
+      background: #202c40;
+      border-radius: 10px;
+      padding: 16px;
+    }
+
+    .info-box span {
+      color: #94a3b8;
+      font-size: 12px;
+    }
+
+    .info-box h3 {
+      margin-top: 9px;
+      font-size: 17px;
+    }
+
+    .status {
+      color: #fbbf24;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 15px;
+    }
+
+    button {
+      padding: 19px;
+      border: none;
+      border-radius: 11px;
+      font-size: 17px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+
+    button:hover:not(:disabled) {
+      transform: translateY(-2px);
+      filter: brightness(1.1);
+    }
+
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .start {
+      background: #16a34a;
+      color: white;
+    }
+
+    .stop {
+      background: #dc2626;
+      color: white;
+    }
+
+    .log {
+      background: #0b1120;
+      border-radius: 10px;
+      padding: 15px;
+      height: 170px;
+      overflow-y: auto;
+      font-size: 13px;
+      color: #a7f3d0;
+      line-height: 1.8;
+    }
+
+    .footer {
+      color: #64748b;
+      text-align: center;
+      font-size: 12px;
+      margin-top: 25px;
+    }
+
+    @media(max-width: 500px) {
+      .device-info {
+        grid-template-columns: 1fr;
+      }
+
+      .heading h1 {
+        font-size: 24px;
+      }
+
+      .controls {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <header>
+    <div class="brand">SASYA INNOVATIONS</div>
+
+    <div class="connection">
+      <span class="dot" id="connectionDot"></span>
+      <span id="connectionText">Connecting...</span>
+    </div>
+  </header>
+
+  <section class="heading">
+    <h1>Robot Control Dashboard</h1>
+    <p>SCR-001 | Remote Motor Control System</p>
+  </section>
+
+  <section class="card">
+    <h2>Device Information</h2>
+
+    <div class="device-info">
+
+      <div class="info-box">
+        <span>Device ID</span>
+        <h3>SCR-001</h3>
+      </div>
+
+      <div class="info-box">
+        <span>Cloud Connection</span>
+        <h3 class="status" id="mqttStatus">Connecting</h3>
+      </div>
+
+      <div class="info-box">
+        <span>Last Command</span>
+        <h3 id="lastCommand">None</h3>
+      </div>
+
+      <div class="info-box">
+        <span>Robot State</span>
+        <h3 id="robotStatus">Unknown</h3>
+      </div>
+
+    </div>
+  </section>
+
+  <section class="card">
+
+    <h2>Motor Controls</h2>
+
+    <div class="controls">
+
+      <button class="start" id="startBtn" disabled>
+        START MOTOR
+      </button>
+
+      <button class="stop" id="stopBtn" disabled>
+        STOP MOTOR
+      </button>
+
+    </div>
+
+    <p style="color:#94a3b8;font-size:12px;margin-top:18px;">
+      Commands are transmitted through EMQX Cloud.
+    </p>
+
+  </section>
+
+  <section class="card">
+
+    <h2>Activity Logs</h2>
+
+    <div class="log" id="logs">
+      <div>Dashboard initialized...</div>
+      <div>Waiting for MQTT connection...</div>
+    </div>
+
+  </section>
+
+  <div class="footer">
+    SASYA Innovations | SCR-001 Remote Control Prototype
+  </div>
+
+</div>
+
+<script>
+
+// =====================================
+// 1. EMQX CONFIGURATION
+// =====================================
+
+const BROKER =
+  "wss://idc6fd2f.aka.us-east-1.emqxsl.com:8084/mqtt";
+
+const MQTT_USERNAME = "sasya_device";
+
+// Enter your MQTT password locally.
+// Do not publish this file with permanent credentials.
+const MQTT_PASSWORD = "Pass@12345";
+
+const COMMAND_TOPIC = "sasya/SCR-001/command";
+const STATUS_TOPIC = "sasya/SCR-001/status";
+
+// =====================================
+// 2. HTML ELEMENTS
+// =====================================
+
+const connectionDot =
+  document.getElementById("connectionDot");
+
+const connectionText =
+  document.getElementById("connectionText");
+
+const mqttStatus =
+  document.getElementById("mqttStatus");
+
+const lastCommand =
+  document.getElementById("lastCommand");
+
+const robotStatus =
+  document.getElementById("robotStatus");
+
+const startBtn =
+  document.getElementById("startBtn");
+
+const stopBtn =
+  document.getElementById("stopBtn");
+
+const logs =
+  document.getElementById("logs");
+
+// =====================================
+// 3. LOG FUNCTION
+// =====================================
+
+function addLog(message) {
+
+  const time = new Date().toLocaleTimeString();
+
+  const entry = document.createElement("div");
+
+  entry.textContent = `[${time}] ${message}`;
+
+  logs.prepend(entry);
+}
+
+// =====================================
+// 4. MQTT CONNECTION
+// =====================================
+
+const clientId =
+  "sasya_web_" + Math.random().toString(16).slice(2, 10);
+
+const client = mqtt.connect(BROKER, {
+
+  clientId: clientId,
+
+  username: MQTT_USERNAME,
+
+  password: MQTT_PASSWORD,
+
+  clean: true,
+
+  connectTimeout: 10000,
+
+  reconnectPeriod: 3000,
+
+  keepalive: 60,
+
+  protocolVersion: 4
+
+});
+
+// =====================================
+// 5. CONNECTION SUCCESS
+// =====================================
+
+client.on("connect", function () {
+
+  connectionDot.classList.add("online");
+
+  connectionText.textContent = "Cloud Connected";
+
+  mqttStatus.textContent = "Connected";
+
+  startBtn.disabled = false;
+  stopBtn.disabled = false;
+
+  addLog("Connected to EMQX Cloud!");
+
+  client.subscribe(STATUS_TOPIC, { qos: 1 }, function(error) {
+
+    if (error) {
+      addLog("Status subscription failed: " + error.message);
+    } else {
+      addLog("Subscribed to robot status topic.");
+    }
+
+  });
+
+});
+
+// =====================================
+// 6. MQTT DISCONNECTION
+// =====================================
+
+client.on("offline", function () {
+
+  connectionDot.classList.remove("online");
+
+  connectionText.textContent = "Offline";
+
+  mqttStatus.textContent = "Disconnected";
+
+  startBtn.disabled = true;
+  stopBtn.disabled = true;
+
+  addLog("MQTT connection offline.");
+
+});
+
+client.on("reconnect", function () {
+  addLog("Reconnecting to EMQX...");
+});
+
+client.on("error", function(error) {
+  addLog("MQTT error: " + error.message);
+});
+
+// =====================================
+// 7. RECEIVE ROBOT STATUS
+// =====================================
+
+client.on("message", function(topic, message) {
+
+  const value = message.toString();
+
+  if (topic === STATUS_TOPIC) {
+
+    robotStatus.textContent = value;
+
+    addLog("Robot status received: " + value);
+
+  }
+
+});
+
+// =====================================
+// 8. PUBLISH COMMAND
+// =====================================
+
+function sendCommand(command) {
+
+  if (!client.connected) {
+    addLog("Cannot send command: MQTT disconnected.");
+    return;
+  }
+
+  client.publish(
+    COMMAND_TOPIC,
+    command,
+    { qos: 1, retain: false },
+    function(error) {
+
+      if (error) {
+
+        addLog("Command publishing failed: " + error.message);
+
+      } else {
+
+        lastCommand.textContent = command;
+
+        addLog("Command published: " + command);
+
+      }
+
+    }
+  );
+
+}
+
+// =====================================
+// 9. BUTTON EVENTS
+// =====================================
+
+startBtn.addEventListener("click", function() {
+
+  sendCommand("START");
+
+});
+
+stopBtn.addEventListener("click", function() {
+
+  sendCommand("STOP");
+
+});
+
+// =====================================
+// 10. PAGE CLOSE
+// =====================================
+
+window.addEventListener("beforeunload", function() {
+
+  client.end(true);
+
+});
+
+</script>
+
+</body>
+</html>
